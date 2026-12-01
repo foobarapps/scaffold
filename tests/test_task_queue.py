@@ -559,6 +559,48 @@ async def test_consume_handles_and_acknowledges_tasks(
 
 
 @pytest.mark.asyncio
+async def test_task_enqueued_on_a_connection_exists_only_once_its_transaction_commits(
+    queue_factory: QueueFactory,
+    postgres_dsn: str,
+    schema_name: str,
+) -> None:
+    queue = await queue_factory()
+    handled: list[str] = []
+
+    async def handle(task: ExampleTask) -> None:
+        handled.append(task.payload)
+
+    queue.register(ExampleTask, handler_factory(handle))
+    count = sql.SQL("SELECT count(*) AS tasks FROM {task}").format(task=table(schema_name))
+
+    async with consuming(queue), await psycopg.AsyncConnection.connect(postgres_dsn) as conn:
+        await queue.enqueue(ExampleTask("rolled back"), connection=conn)
+        await conn.rollback()
+
+        await queue.enqueue(ExampleTask("committed"), connection=conn)
+        # Nothing but this connection can see the task yet, so no worker has taken it.
+        assert await fetch_all(postgres_dsn, count) == [{"tasks": 0}]
+        await asyncio.sleep(0.2)
+        assert handled == []
+
+        await conn.commit()
+        # The commit is what tells the workers, so the task is handled without a poll.
+        await eventually(lambda: handled == ["committed"], timeout_seconds=5)
+
+    assert await fetch_all(postgres_dsn, count) == [{"tasks": 1}]
+
+
+def test_fake_queue_records_the_connection_a_task_was_enqueued_on() -> None:
+    queue = GenericFakeTaskQueue[ExampleTask]()
+    connection = object()
+
+    queue.enqueue(ExampleTask("with"), connection=connection)
+    queue.enqueue(ExampleTask("without"))
+
+    assert [enqueued.connection for enqueued in queue.enqueued] == [connection, None]
+
+
+@pytest.mark.asyncio
 async def test_queues_are_isolated(queue_factory: QueueFactory) -> None:
     queue = await queue_factory()
     handled: list[str] = []

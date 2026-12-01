@@ -3,6 +3,26 @@
 What changed in each release, and what to do when upgrading. The section of a version
 becomes the notes of its GitHub release when the tag is pushed.
 
+## Unreleased
+
+### Added
+
+- `PostgresTaskQueue.enqueue()` takes a `connection`. The task is then written on that
+  connection and committed with its transaction, so it exists if and only if the change that
+  called for it does: it cannot be lost after that change is saved, nor run when it is rolled
+  back. Workers hear of it when the transaction commits. `GenericFakeTaskQueue` records the
+  connection on `EnqueuedTask.connection`.
+
+  ```python
+  async with pool.connection() as conn:
+      await conn.execute("INSERT INTO message ...")
+      await task_queue.enqueue(ReplyToMessageTask(message_id), connection=conn)
+      await conn.commit()
+  ```
+
+  With SQLAlchemy and psycopg, the connection of a session is
+  `(await (await session.connection()).get_raw_connection()).driver_connection`.
+
 ## 0.13.0
 
 ### Added

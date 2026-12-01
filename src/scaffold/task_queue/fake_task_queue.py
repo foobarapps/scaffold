@@ -15,6 +15,8 @@ class EnqueuedTask[T]:
     queue: str = DEFAULT_QUEUE
     max_attempts: int | None = None
     metadata: Mapping[str, str] | None = None
+    connection: object | None = None
+    """The connection whose transaction the task was to be part of, if one was given."""
 
 
 class GenericFakeTaskQueue[T]:
@@ -35,6 +37,7 @@ class GenericFakeTaskQueue[T]:
         queue: str = DEFAULT_QUEUE,
         max_attempts: int | None = None,
         metadata: Mapping[str, str] | None = None,
+        connection: object | None = None,
     ) -> None:
         self.queue.append(task)
         self.enqueued.append(
@@ -45,6 +48,7 @@ class GenericFakeTaskQueue[T]:
                 queue=queue,
                 max_attempts=max_attempts,
                 metadata=metadata,
+                connection=connection,
             ),
         )
 

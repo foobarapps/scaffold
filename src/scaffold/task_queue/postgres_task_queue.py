@@ -154,6 +154,7 @@ class PostgresTaskQueue[T]:
         queue: str = DEFAULT_QUEUE,
         max_attempts: int | None = None,
         metadata: Mapping[str, str] | None = None,
+        connection: AsyncConnection[Any] | None = None,
     ) -> None:
         """
         Enqueue a task, optionally deferring it until `run_at` (defaults to now).
@@ -161,6 +162,12 @@ class PostgresTaskQueue[T]:
         `max_attempts` overrides the queue's for this task: 1 means a handler that raises is
         not run again, for work that is not safe to repeat. `metadata` travels with the task
         and is given to `on_task_start`.
+
+        With `connection`, the task is written on that connection and left for its
+        transaction to commit: the task exists if and only if whatever else that transaction
+        wrote does, and workers hear of it when it commits. Use it when a task must not be
+        lost after the change that calls for it is saved, nor run when that change is rolled
+        back. Without it the task is committed at once on a connection of the queue's own.
         """
         # TODO check that the task is a data class
         # dataclasses.is_dataclass(task)
@@ -172,40 +179,47 @@ class PostgresTaskQueue[T]:
             dumps=lambda obj: pydantic.TypeAdapter(task.__class__).dump_json(obj, warnings=warnings),
         )
 
+        row = (
+            str(uuid7()),
+            queue,
+            task.__class__.__name__,
+            task.__class__.__module__,
+            data,
+            Json(dict(metadata)) if metadata is not None else None,
+            datetime.datetime.now(datetime.UTC),
+            run_at,
+            visibility_timeout,
+            max_attempts,
+        )
+
+        if connection is not None:
+            await self._insert(connection, row)
+            return
+
         # A process that only enqueues, such as a web app, never calls init(). Opening an
         # open pool does nothing.
         await self._connection_pool.open()
 
         async with self._connection_pool.connection() as conn:
-            stmt = sql.SQL("""\
-            INSERT INTO {table} (
-                id, queue, class_name, module_name, data, metadata,
-                enqueued_at, run_at, visibility_timeout, max_attempts
-            )
-            VALUES (%s, %s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()), %s, %s)
-            """).format(table=self._full_table_identifier)
-
-            await conn.execute(
-                stmt,
-                (
-                    str(uuid7()),
-                    queue,
-                    task.__class__.__name__,
-                    task.__class__.__module__,
-                    data,
-                    Json(dict(metadata)) if metadata is not None else None,
-                    datetime.datetime.now(datetime.UTC),
-                    run_at,
-                    visibility_timeout,
-                    max_attempts,
-                ),
-            )
-            await conn.execute(
-                sql.SQL("NOTIFY {channel_name}").format(
-                    channel_name=sql.Identifier(self._notify_channel_name),
-                ),
-            )
+            await self._insert(conn, row)
             await conn.commit()
+
+    async def _insert(self, conn: AsyncConnection[Any], row: tuple[object, ...]) -> None:
+        """Write a task and tell the workers, both taking effect when the connection commits."""
+        stmt = sql.SQL("""\
+        INSERT INTO {table} (
+            id, queue, class_name, module_name, data, metadata,
+            enqueued_at, run_at, visibility_timeout, max_attempts
+        )
+        VALUES (%s, %s, %s, %s, %s, %s, %s, COALESCE(%s, NOW()), %s, %s)
+        """).format(table=self._full_table_identifier)
+
+        await conn.execute(stmt, row)
+        await conn.execute(
+            sql.SQL("NOTIFY {channel_name}").format(
+                channel_name=sql.Identifier(self._notify_channel_name),
+            ),
+        )
 
     async def handle_task(self, task_id: uuid.UUID, task: T) -> None:
         """Run a task's handler, acknowledging it on success and scheduling a retry on failure.
