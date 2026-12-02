@@ -1,8 +1,10 @@
 import asyncio
 import dataclasses
-from typing import Any
+from typing import Any, override
 
 import pytest
+from quart import Quart, session
+from quart.sessions import SecureCookieSessionInterface
 from quart.typing import ResponseReturnValue
 
 from scaffold.web.base_app import BaseWebApp
@@ -216,3 +218,36 @@ async def test_exceptions_still_reach_quart_when_asked_to_propagate() -> None:
 
     assert response.status == 500
     assert b"the error page could not be rendered" in response.body
+
+
+@pytest.mark.asyncio
+async def test_session_interface_can_be_replaced() -> None:
+    class RenamedCookieSessions(SecureCookieSessionInterface):
+        @override
+        def get_cookie_name(self, app: Quart) -> str:
+            return "renamed"
+
+    @controller(name="test")
+    class TestController(BaseController):
+        @route("/")
+        def index(self) -> ResponseReturnValue:
+            session["visited"] = True
+            return ""
+
+    class App(BaseWebApp):
+        @override
+        def init(self) -> None:
+            self.session_interface = RenamedCookieSessions()
+
+    app = App("__main__", secret_key=b"secret")
+    app.register_controllers({TestController: lambda: TestController()})
+
+    response = await app.test_client().get("/")
+
+    assert isinstance(app.session_interface, RenamedCookieSessions)
+    assert response.headers["Set-Cookie"].startswith("renamed=")
+
+
+@pytest.mark.asyncio
+async def test_session_interface_is_quarts_signed_cookie_by_default() -> None:
+    assert isinstance(BaseWebApp("__main__").session_interface, SecureCookieSessionInterface)

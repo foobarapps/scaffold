@@ -23,6 +23,10 @@ becomes the notes of its GitHub release when the tag is pushed.
   With SQLAlchemy and psycopg, the connection of a session is
   `(await (await session.connection()).get_raw_connection()).driver_connection`.
 
+- `BaseWebApp.session_interface` reads and sets what opens and saves sessions, a Quart
+  `SessionInterface`. Set it in `init()`, e.g. to give one subdomain a session cookie with
+  other attributes than the rest.
+
 ## 0.13.0
 
 ### Added

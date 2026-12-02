@@ -24,6 +24,7 @@ from quart import (
     websocket,
 )
 from quart.ctx import AppContext, RequestContext
+from quart.sessions import SessionInterface
 from quart.testing import QuartClient
 from quart.typing import (
     AfterRequestCallable,
@@ -177,6 +178,21 @@ class BaseWebApp:
     @debug.setter
     def debug(self, value: bool) -> None:
         self.__app.debug = value
+
+    @property
+    def session_interface(self) -> SessionInterface:
+        """
+        What opens the session of a request and saves it on the response.
+
+        Quart's signed session cookie unless set. Set it in `init()` to keep sessions another
+        way, e.g. under a cookie whose name and attributes depend on the host of the request.
+        """
+        return self.__app.session_interface
+
+    @session_interface.setter
+    def session_interface(self, value: SessionInterface) -> None:
+        # Quart declares the attribute by its default, though it only calls SessionInterface's methods.
+        self.__app.session_interface = cast("Any", value)
 
     @property
     def jinja_env(self) -> Environment:
