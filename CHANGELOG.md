@@ -3,7 +3,7 @@
 What changed in each release, and what to do when upgrading. The section of a version
 becomes the notes of its GitHub release when the tag is pushed.
 
-## Unreleased
+## 0.14.0
 
 ### Added
 
